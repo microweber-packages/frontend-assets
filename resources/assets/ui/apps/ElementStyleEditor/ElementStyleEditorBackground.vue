@@ -35,7 +35,19 @@
                         :title="sw"
                         @click="selectColor(sw)"></button>
                 <span class="mw-ese-swatches__spacer"></span>
-                <button type="button" class="mw-ese-custom-link" @click="openCustomColor($event)">Custom</button>
+                <!-- Custom color: a swatch that PREVIEWS the element's current
+                     background colour when it isn't one of the presets, so the
+                     active custom colour is actually shown (was a plain "Custom"
+                     text link that never reflected the applied colour). Clicking
+                     opens the MW colour picker. -->
+                <button type="button"
+                        class="mw-ese-swatch mw-ese-swatch--custom"
+                        :class="{ 'is-active': isCustomActive }"
+                        :style="isCustomActive ? { backgroundColor: backgroundColor } : null"
+                        aria-label="Custom background color" title="Custom color"
+                        @click="openCustomColor($event)">
+                    <svg class="mw-ese-swatch--custom-ico" xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                </button>
             </div>
         </div>
 
@@ -184,6 +196,16 @@ export default {
         backgroundPositionAnchors: function () {
             return this.backgroundPositionOptions.filter(function (o) { return o.key !== null; });
         },
+        // The custom-colour swatch is "active" when a background colour is set
+        // that is NOT None and does NOT match one of the preset swatches — i.e.
+        // the user picked a custom colour. Drives the colour preview + ring so
+        // the panel reflects the element's actual background.
+        isCustomActive: function () {
+            if (!this.backgroundColor) { return false; }
+            var self = this;
+            var matchesPreset = this.colorSwatches.some(function (sw) { return self.isColorActive(sw); });
+            return !matchesPreset;
+        },
         // None (bg-transparent) is active when the class is present and no color set.
         isNoneActive: function () {
             // eslint-disable-next-line no-unused-vars
@@ -226,10 +248,41 @@ export default {
 
     methods: {
         // LE redesign (frame 1c) — Color swatches + None + Custom.
+        // Compare by RGB with a small tolerance so a swatch highlights even when
+        // the element's colour is in a different FORMAT (computed rgb() vs hex
+        // swatch) or a near-identical shade — a plain string compare missed both.
         isColorActive: function (sw) {
             if (!this.backgroundColor) return false;
-            return String(this.backgroundColor).replace(/\s/g, '').toLowerCase()
-                === String(sw).replace(/\s/g, '').toLowerCase();
+            return this.colorsMatch(this.backgroundColor, sw);
+        },
+        colorsMatch: function (a, b) {
+            var ca = this._toRgb(a), cb = this._toRgb(b);
+            if (!ca || !cb) { return false; }
+            var tol = 6; // per-channel tolerance for "near-identical"
+            return Math.abs(ca.r - cb.r) <= tol && Math.abs(ca.g - cb.g) <= tol && Math.abs(ca.b - cb.b) <= tol;
+        },
+        _toRgb: function (str) {
+            if (str == null) { return null; }
+            str = String(str).trim();
+            var parse = function (s) {
+                var m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+                if (m) { return { r: +m[1], g: +m[2], b: +m[3] }; }
+                var h = s.replace(/^#/, '');
+                if (/^[0-9a-f]{3}$/i.test(h)) { return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16) }; }
+                if (/^[0-9a-f]{6,8}$/i.test(h)) { return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16) }; }
+                return null;
+            };
+            var direct = parse(str);
+            if (direct) { return direct; }
+            // Fallback for named/hsl colours: let the browser normalise via canvas.
+            try {
+                if (!this._eseColorCtx) { this._eseColorCtx = document.createElement('canvas').getContext('2d'); }
+                var ctx = this._eseColorCtx;
+                ctx.fillStyle = '#010203';
+                ctx.fillStyle = str;
+                if (ctx.fillStyle.toLowerCase() === '#010203' && str.toLowerCase() !== '#010203') { return null; }
+                return parse(ctx.fillStyle);
+            } catch (e) { return null; }
         },
         selectColor: function (sw) {
             // strip the bg-transparent None affordance (its !important would outrank)

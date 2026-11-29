@@ -80,7 +80,16 @@
                             :title="sw"
                             @click="color = sw"></button>
                     <span class="mw-ese-swatches__spacer"></span>
-                    <button type="button" class="mw-ese-custom-link" @click="openCustomColor($event)">Custom</button>
+                    <!-- Custom text colour: swatch that previews the current colour
+                         when it isn't a preset (so the panel reflects the element). -->
+                    <button type="button"
+                            class="mw-ese-swatch mw-ese-swatch--custom"
+                            :class="{ 'is-active': isCustomActive }"
+                            :style="isCustomActive ? { backgroundColor: color } : null"
+                            aria-label="Custom text color" title="Custom color"
+                            @click="openCustomColor($event)">
+                        <svg class="mw-ese-swatch--custom-ico" xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                    </button>
                 </div>
             </div>
 
@@ -176,6 +185,14 @@ import Slider from '@vueform/slider';
 export default {
     components: {ColorPicker, FontPicker, Dropdown, Input, Slider, Align, DropdownSmall, SliderSmall, SpaceAround},
     computed: {
+        // Custom text-colour swatch is active when a colour is set that doesn't
+        // match a preset — so the panel previews the element's actual colour.
+        isCustomActive: function () {
+            if (!this.color) { return false; }
+            var self = this;
+            var matchesPreset = this.colorSwatches.some(function (sw) { return self.isColorActive(sw); });
+            return !matchesPreset;
+        },
         // LE redesign (frame 1c) — Level control visibility + active tag.
         isHeading: function () {
             return this.activeNode ? /^h[1-6]$/i.test(this.activeNode.tagName || '') : false;
@@ -424,10 +441,39 @@ export default {
             try { mw.top().app.dispatch('mw.elementStyleEditor.selectNode', newEl); } catch (e) { /* noop */ }
         },
         // LE redesign (frame 1c) — Color swatches + Custom.
+        // RGB compare with tolerance so a swatch highlights across formats
+        // (computed rgb() vs hex) and for near-identical shades.
         isColorActive: function (sw) {
             if (!this.color) return false;
-            return String(this.color).replace(/\s/g, '').toLowerCase()
-                === String(sw).replace(/\s/g, '').toLowerCase();
+            return this.colorsMatch(this.color, sw);
+        },
+        colorsMatch: function (a, b) {
+            var ca = this._toRgb(a), cb = this._toRgb(b);
+            if (!ca || !cb) { return false; }
+            var tol = 6;
+            return Math.abs(ca.r - cb.r) <= tol && Math.abs(ca.g - cb.g) <= tol && Math.abs(ca.b - cb.b) <= tol;
+        },
+        _toRgb: function (str) {
+            if (str == null) { return null; }
+            str = String(str).trim();
+            var parse = function (s) {
+                var m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+                if (m) { return { r: +m[1], g: +m[2], b: +m[3] }; }
+                var h = s.replace(/^#/, '');
+                if (/^[0-9a-f]{3}$/i.test(h)) { return { r: parseInt(h[0] + h[0], 16), g: parseInt(h[1] + h[1], 16), b: parseInt(h[2] + h[2], 16) }; }
+                if (/^[0-9a-f]{6,8}$/i.test(h)) { return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16) }; }
+                return null;
+            };
+            var direct = parse(str);
+            if (direct) { return direct; }
+            try {
+                if (!this._eseColorCtx) { this._eseColorCtx = document.createElement('canvas').getContext('2d'); }
+                var ctx = this._eseColorCtx;
+                ctx.fillStyle = '#010203';
+                ctx.fillStyle = str;
+                if (ctx.fillStyle.toLowerCase() === '#010203' && str.toLowerCase() !== '#010203') { return null; }
+                return parse(ctx.fillStyle);
+            } catch (e) { return null; }
         },
         // Open the Microweber color picker (same as the other ESE sections)
         // anchored to the Custom button; the callback applies via the `color`
